@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The sandbox is intentionally off, matching sim_h83003 next door.
+	     Three things this app does that a sandboxed one cannot:
+
+	       * it loads the module firmware from the sim_h83003 checkout
+	         beside it, by a path it works out rather than one the user
+	         picked in a file dialog;
+	       * it keeps its settings in ~/.h8simrc-emb;
+	       * its SCI0 bridge dials the machine's simulator over TCP, which
+	         needs com.apple.security.network.client under the sandbox --
+	         and with the sandbox on and that key missing, the bridge fails
+	         silently at startup, which is exactly how this was found.
+
+	     Self-distributed, not App Store. -->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<!-- Both: this end dials out to the machine's simulator, and the
+	     transport can be set to listen instead. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-only</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>
