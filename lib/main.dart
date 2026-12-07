@@ -31,6 +31,18 @@
 //   sim_h83003              listen on 5556, channel 0, 11.0592 MHz
 //   sim_embroiderymodule    dial localhost:5556, channel 0
 //
+// and Hold clocks switched on at both ends, which is not optional in any real
+// sense. The firmware at each end measures the other's answers in its own
+// cycles -- the machine allows the module about 88,000 of them to answer a
+// request for the next stitch -- so the pair only behaves if the two clocks
+// keep the same time, and two processes each pacing itself to 11.0592 MHz only
+// keep the same time on a host that can deliver 11.0592 MHz twice over. On one
+// that cannot, the end that falls short does not say so: it just runs slow,
+// and the link fails several layers away from the cause. With the clocks held
+// neither end runs more than a couple of thousand cycles ahead of the other,
+// the wall clock stops mattering, and the pair runs at the speed of its slower
+// half. See peer_clock.dart and link_frames.dart in the machine's package.
+//
 // Both ends have to be at the same phi for the modelled bit rate to agree;
 // 11.0592 MHz is what the module's own bring-up assumes when it puts
 // BRR0 = H'05 in for 57,600 baud.
@@ -49,27 +61,10 @@ import 'package:sim_h83003/hex_startup_stub.dart'
 
 import 'hoop.dart';
 import 'hoop_view.dart';
+import 'images.dart';
 
 /// Shown in the window title and the About dialog.
-const String kModuleAppTitle = 'artista 180 embroidery module';
-
-/// The module firmware images, newest first, as they are laid out in the
-/// sewing-machine simulator's checkout next door.
-///
-/// Both are flat 16-Mbyte memory images: the boot ROM at 0, the flash at
-/// H'200000, and nothing to relocate. The CPU's reset reads vector 0, so one
-/// of these loaded at base 0 boots on its own with no entry point to supply.
-///
-/// V1.48 is the default because this simulator exists to debug the V1 link.
-/// V3.01 is here because it costs nothing -- the same loader, the same CPU,
-/// and it is the generation the protocol documentation and the C
-/// reconstruction were written against, so it is the one to compare against
-/// when V1 does something surprising.
-const Map<String, String> kModuleImages = {
-  'SRMV01.48': '../sim_h83003/host/embroidery_rom_SRMV01.48.bin',
-  'SRMV03.01': '../sim_h83003/bernina_artista180/EmbroideryModule/'
-      'MemoryDump-EmbroideryModule-SRMV03.01-NoPCCard-2026-08-25_21-03-18.bin',
-};
+const String kModuleAppTitle = 'EMB Module Simulator';
 
 /// The machine's panes the module board has not got.
 ///
@@ -152,19 +147,29 @@ void main(List<String> args) {
   }
   String? imageNote;
   if (startup.path == null) {
-    final found = _findModuleImage();
+    final found = findModuleImage();
     if (found == null) {
-      imageNote = 'No module image found. Expected one of '
-          '${kModuleImages.values.join(", ")} relative to this package. '
-          'Load one from the Memory tab, or name it on the command line.';
+      imageNote = 'no module image found -- load one from the Memory tab';
     } else {
       startup = readStartupHexFile([found.$2]);
-      imageNote = startup.error == null
-          ? null
-          : 'Could not read the ${found.$1} image at ${found.$2}: '
-              '${startup.error}';
+      if (startup.error != null) {
+        imageNote = 'could not read ${found.$1}: ${startup.error}';
+      }
     }
+  } else if (startup.error != null) {
+    imageNote = 'could not read ${startup.path}: ${startup.error}';
   }
+  // What is actually in the chip, read out of the image rather than taken
+  // from the name of the file or from which entry of kModuleImages was
+  // picked: the image may have come off the command line or out of
+  // ~/.h8simrc-emb, and either way the question the window has to be able
+  // to answer is which firmware the machine on the other end of the link is
+  // talking to. module_identify() compares five bytes of this against the
+  // machine's own at H'200103, so a pair that does not match here cannot
+  // open the embroidery screen however well the link itself behaves.
+  imageNote ??= moduleFirmwareVersion(startup.bytes) ?? startup.path?.split(
+        Platform.pathSeparator,
+      ).last;
 
   // The board. Attached to the CPU in onCpuReady below, before the image is
   // loaded, so that the sensor pins are already at the right level when the
@@ -173,11 +178,14 @@ void main(List<String> args) {
 
   runApp(SimH8App(
     title: kModuleAppTitle,
+    // Beside the title, where it stays. It used to go out through
+    // configError, which the simulator shows as a snack reading
+    // "~/.h8simrc-emb could not be read: ..." -- the wrong words for it,
+    // and gone in four seconds either way.
+    note: imageNote,
     startup: startup,
     config: config,
-    configError: [configError, imageNote].whereType<String>().join('  ').trim().isEmpty
-        ? null
-        : [configError, imageNote].whereType<String>().join('  '),
+    configError: configError,
     hiddenPanes: kModuleHiddenPanes,
     onCpuReady: (cpu) => cpu.attachPortWatcher(hoop),
     extraPanes: [
@@ -190,41 +198,4 @@ void main(List<String> args) {
       ),
     ],
   ));
-}
-
-/// The newest module image that exists, as (version, path).
-///
-/// Tried relative to the working directory and then to this package's
-/// directory, which is what makes `flutter run` and a built bundle both
-/// work without the path being configured.
-(String, String)? _findModuleImage() {
-  for (final e in kModuleImages.entries) {
-    for (final p in _candidatePaths(e.value)) {
-      if (File(p).existsSync()) return (e.key, p);
-    }
-  }
-  return null;
-}
-
-Iterable<String> _candidatePaths(String relative) sync* {
-  final seen = <String>{};
-  for (final base in [
-    Directory.current.path,
-    // A built macOS bundle runs from inside the .app, so walk up looking for
-    // the checkout rather than guessing how deep it is.
-    ..._ancestors(Platform.resolvedExecutable),
-  ]) {
-    final p = '$base${Platform.pathSeparator}$relative';
-    if (seen.add(p)) yield p;
-  }
-}
-
-Iterable<String> _ancestors(String path) sync* {
-  var dir = File(path).parent;
-  for (var i = 0; i < 8; i++) {
-    yield dir.path;
-    final up = dir.parent;
-    if (up.path == dir.path) return;
-    dir = up;
-  }
 }

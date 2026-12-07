@@ -275,14 +275,32 @@ class Hoop extends PortWatcher {
 
   /// Which way a rising phase index moves the carriage.
   ///
-  /// The sign is a convention: the dump says the index counts up when a
-  /// direction bit is set and down when it is clear, but not which way the
-  /// carriage then goes. These are here so a mismatch -- the hoop walking
-  /// away from the stop it is homing to -- can be put right from the UI
-  /// instead of needing a rebuild, and so that the choice is visible rather
-  /// than buried.
+  /// `next_step` counts the index UP when the axis's bit of H'FFFF00 is set
+  /// and DOWN when it is clear, and `motion_plan` sets those two bits
+  /// opposite ways round for a move in the same direction:
+  ///
+  ///     target >= where it is   X: H'FFFF00 |= H'01    Y: &= ~H'02
+  ///     target <  where it is   X: &= ~H'01            Y: |= H'02
+  ///
+  /// So on X a move away from the stop counts the index up and on Y it
+  /// counts it down -- "the axes are wired opposite ways round", as
+  /// motion_plan's own comment has it -- and Y's default is inverted
+  /// accordingly.
+  ///
+  /// It is also what the module itself says: with Y the other way round the
+  /// carriage is driven into its own stop for the whole of the measuring
+  /// move, the Y sensor never opens, `motor_hoop_id` never takes its three
+  /// readings, and `ready_sequence` step 6 falls to the "no hoop fitted"
+  /// arm -- which is "No embroidery hoop attached" on the machine's screen.
+  /// Inverted, the same run measures H'FFFED6 as exactly the code [code] was
+  /// set to present.
+  ///
+  /// Both are still settable, and from the UI, because the reasoning above
+  /// is about the firmware rather than about any hoop that was measured: a
+  /// board that turns out to be wired the other way can be matched without
+  /// a rebuild.
   bool invertX = false;
-  bool invertY = false;
+  bool invertY = true;
 
   /// Whether the two sensors are wired up at all.
   ///

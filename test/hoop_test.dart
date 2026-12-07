@@ -83,6 +83,71 @@ void main() {
             reason: 'H${h.toRadixString(16)} would be read as a step');
       }
     });
+
+    test('both firmwares drive the two axes opposite ways round', () {
+      // Why [Hoop.invertY] defaults to true. `next_step` counts the phase
+      // index UP when the axis's bit of H'FFFF00 is set and DOWN when it is
+      // clear, so these four instructions are the whole of which way a move
+      // turns the motor -- and motion_plan writes the two bits opposite
+      // ways round for a move in the same direction:
+      //
+      //     target >= where it is   X: BSET #0     Y: BCLR #1
+      //     target <  where it is   X: BCLR #0     Y: BSET #1
+      //
+      // The four encodings are searched for rather than read off an
+      // address, which is what makes this a claim about the firmware and
+      // not about one dump: across the whole application flash they occur
+      // exactly once each, in that order, in both generations. The search
+      // is the flash itself -- H'200000 to H'2FFFFF -- and even addresses
+      // only, so that the boot area's copies and the one odd-addressed
+      // coincidence inside the design data are not read as instructions.
+      const ops = {
+        'BSET #0': '7f007000',
+        'BCLR #0': '7f007200',
+        'BCLR #1': '7f007210',
+        'BSET #1': '7f007010',
+      };
+      const expected = <String, List<(int, String)>>{
+        _v3Image: [
+          (0x211B16, 'BSET #0'),
+          (0x211B2C, 'BCLR #0'),
+          (0x211B48, 'BCLR #1'),
+          (0x211B5E, 'BSET #1'),
+        ],
+        _v1Image: [
+          (0x209D3A, 'BSET #0'),
+          (0x209D50, 'BCLR #0'),
+          (0x209D6C, 'BCLR #1'),
+          (0x209D82, 'BSET #1'),
+        ],
+      };
+
+      for (final entry in expected.entries) {
+        final f = File(entry.key);
+        if (!f.existsSync()) continue;
+        final bytes = f.readAsBytesSync();
+        final found = <(int, String)>[];
+        for (final op in ops.entries) {
+          final want = [
+            for (var i = 0; i < op.value.length; i += 2)
+              int.parse(op.value.substring(i, i + 2), radix: 16),
+          ];
+          final end = bytes.length < 0x300000 ? bytes.length : 0x300000;
+          for (var a = 0x200000; a + want.length <= end; a += 2) {
+            var same = true;
+            for (var k = 0; k < want.length; k++) {
+              if (bytes[a + k] != want[k]) {
+                same = false;
+                break;
+              }
+            }
+            if (same) found.add((a, op.key));
+          }
+        }
+        found.sort((p, q) => p.$1.compareTo(q.$1));
+        expect(found, entry.value, reason: entry.key);
+      }
+    });
   });
 
   group('stepping', () {
@@ -119,11 +184,15 @@ void main() {
       expect(hoop.x.jumps, 0);
     });
 
-    test('the two axes are independent', () {
+    test('the two axes are independent, and wired opposite ways round', () {
+      // Nine steps of the index in the same direction, and the two axes go
+      // opposite ways: motion_plan sets H'FFFF00 bit 0 for a positive X
+      // move and clears bit 1 for a positive Y one, so the same index
+      // direction is away from the stop on X and towards it on Y.
       stepAxis(cpu, padr, 5);
       stepAxis(cpu, pbdr, 9);
       expect(hoop.x.position, 1005);
-      expect(hoop.y.position, 1009);
+      expect(hoop.y.position, 991);
     });
 
     test('the first pattern is not itself a step', () {

@@ -6,8 +6,9 @@ unit that plugs into the back of the sewing machine and moves the hoop.
 It is the second of a pair. The machine's own simulator is
 [`sim_h83003`](../sim_h83003), and this one exists so the two can be joined
 at their serial ports: the V05.01 sewing-machine application talks to the
-V1 module firmware over a socket, and the hoop moves at this end or it does
-not. That is the whole point — the module link protocol is the part of the
+V1 module firmware, and the hoop moves at this end or it does not. Joined
+over a socket in two windows, or -- faster, exactly clocked and repeatable --
+both processors in one window with `flutter run -t lib/pair_main.dart`. That is the whole point — the module link protocol is the part of the
 V05.01 work that cannot be checked by running one image on its own.
 
 ## What is this package, and what is `sim_h83003`
@@ -74,16 +75,79 @@ inference, so the outline can be switched off rather than quietly believed.
 
 ## Running it
 
+Three entry points, and which one to use is the first decision rather than a
+detail.
+
 ```bash
-flutter run -d macos
+flutter run -t lib/pair_main.dart      # the machine and the module together
+flutter run -d macos                   # the module on its own
 ```
 
-It loads `embroidery_rom_SRMV01.48.bin` from the `sim_h83003` checkout next
-door, and keeps its settings in `~/.h8simrc-emb` — not `~/.h8simrc`, which is
-the machine's: the two are meant to run side by side and would otherwise
-overwrite each other's channel, transport and view selection on every save.
+**`lib/pair_main.dart` is the one to reach for.** Both processors in one
+window and one process: the machine's image in the CPU the window owns, the
+module's in a second one beside it, their SCI0s wired directly together, and
+the run loop bringing the second up to the first's cycle count after every
+batch of instructions. No socket, nothing paced to the wall clock, and no
+second window to arrange. The window is the machine's, with a **Hoop** pane
+showing what the module did and a **Pair** pane reporting its state and the
+skew between the two clocks.
 
-### Joining the two simulators
+It is faster than the hardware and repeatable, neither of which the socket
+pair managed: 20.1 MHz against 0.6–0.72 MHz, worst clock skew 26 states
+against 24,316, 73 shaft revolutions against 7, and two runs identical byte
+for byte where every socket run differed. The reason is not that anything
+was optimised — the socket pair's speed is made of handshakes between two
+operating-system processes, about 240 a second on this host however the
+waiting is written, and in one process there is nothing to negotiate. See
+`cpu_pair.dart` in the machine's package.
+
+What it cannot do is step the module's code: every debugger pane in the
+window belongs to the CPU the window owns, which is the machine's. For that,
+and for running one end on another machine, use the two windows below and
+accept the tenth speed. The two arrangements are meant to coexist.
+
+Which images it loads is a decision in itself, and it picks a **pair** that
+agrees rather than the newest of each. Both boards write a version string at
+H'200100 and the machine's `module_identify()` compares five bytes of it
+from H'200103; all five must match. An unmatched pair is not a loud failure
+-- it reaches the module screen on the strength of the module's announcement
+and then silently refuses to open the embroidery screen behind it -- which
+looks exactly like a broken link, and telling those apart is the whole
+purpose of the window. So the default walks the image lists for the first
+combination whose bytes agree, which in this checkout is the NMMV03.01
+machine dump with the SRMV03.01 module, and that is the pairing the figures
+above were measured on. Name your own either way round:
+
+```bash
+flutter run -t lib/pair_main.dart -- ../sim_h83003/bernina_artista180/mergedappv5.bin \
+    --module ../sim_h83003/host/embroidery_rom_SRMV01.48.bin
+```
+
+A named pair that does not agree is loaded anyway, with the mismatch spelt
+out beside the window title and in red in the Pair pane -- the V05.01
+application is being taught the module protocol and there is no V5 module
+dump on disk to pair it with, so refusing to start would be the wrong
+answer.
+
+One wrinkle worth knowing: `flutter build macos` writes
+`sim_embroiderymodule.app` whichever `-t` it was given, so the built bundle
+is whichever target was built last. `flutter run -t` is the way to move
+between them without thinking about it.
+
+The plain `flutter run` is the module on its own. It loads
+`embroidery_rom_SRMV01.48.bin` from the `sim_h83003` checkout next door, and
+keeps its settings in `~/.h8simrc-emb` — not `~/.h8simrc`, which is the
+machine's, and not `~/.h8simrc-pair`, which is the paired window's: the three
+are meant to be usable in any order and would otherwise overwrite each
+other's channel, transport and view selection on every save.
+
+### Joining the two simulators over a socket
+
+Still the way to debug the module's own code, or to run one end elsewhere.
+**Hold clocks on at both ends**, which is not optional in any real sense —
+the firmware at each end measures the other's answers in its own cycles, and
+two processes keeping the same time by each pacing itself to φ only works on
+a host that can deliver φ twice over. One that cannot does not say so.
 
 SCI0 at 57,600 baud 8N1, φ = 11.0592 MHz, which is what the module's own
 bring-up assumes when it puts `BRR0 = H'05` in. One end listens and the other
@@ -139,6 +203,16 @@ module that stopped answering — so removing it is what makes the result mean
 something. It prints the conversation grouped into bursts, checks each
 burst's running 8-bit sum, names where the machine's application is through
 `applicationv5/app.sym`, and reports what the hoop did.
+
+This tool is where `lib/pair_main.dart` came from, and it steps the two
+sides one instruction each rather than by cycles. That is close enough to
+find a protocol fault and not close enough for a timeout: instructions on
+this core run from two states to twenty-odd, so one-each lets the side
+running cheaper instructions pull steadily ahead in the only unit the
+firmware actually measures. `CpuPair` in the machine's package steps
+whichever side is behind in *states*, which is what the paired window uses;
+reach for this tool for its conversation dump and its histogram, and for the
+window when the timing is the question.
 
 ```bash
 dart run tool/poke_link.dart --cmd 3 --watch 020300-0204FF
