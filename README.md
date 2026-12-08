@@ -123,6 +123,16 @@ flutter run -t lib/pair_main.dart -- ../sim_h83003/bernina_artista180/mergedappv
     --module ../sim_h83003/host/embroidery_rom_SRMV01.48.bin
 ```
 
+Or swap one without restarting. The toolbar has two Open buttons in a paired
+window: the folder, which loads the chip the window owns -- the sewing
+machine, always -- and the folder beside it, which loads the embroidery
+module. Trying the pairing check both ways round is most of what the window
+is for, and before that second button the only way to do it was the command
+line above. Loading an image resets nothing, deliberately: the two cycle
+counters share a datum taken when the pair was last reset, and putting one
+of them back to nought on its own would leave every timeout either firmware
+measures against the wrong zero. Press Reset, which does both.
+
 A named pair that does not agree is loaded anyway, with the mismatch spelt
 out beside the window title and in red in the Pair pane -- the V05.01
 application is being taught the module protocol and there is no V5 module

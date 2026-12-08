@@ -9,6 +9,8 @@
 // correct with the module standing still, which is the failure worth having
 // a test for.
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sim_h83003/cpu_pair.dart';
@@ -278,6 +280,101 @@ void main() {
           reason: 'resetting only one side would leave every timeout either '
               'firmware measures against the wrong datum');
       expect(pair!.wire.attached, isTrue, reason: 'the wire outlives a reset');
+    });
+  });
+
+  group('loading the module\'s own image', () {
+    // The window's Open button loads the chip the window owns, which in a
+    // paired rig is always the sewing machine. Without a second one there is
+    // no way to put a different module image in front of a machine image
+    // short of the command line or the config file -- and swapping module
+    // firmware is exactly what a paired window is for, because the pairing
+    // check at H'200103 is a thing you want to try both ways.
+
+    /// Two bytes of Intel HEX at H'000100, and where they land.
+    const hexFile = ':020100000102FA\n:00000001FF\n';
+    const hexAt = 0x0100;
+
+    Future<CpuPair> pumpPaired(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(700, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final module = H8Cpu()..reset();
+      CpuPair? pair;
+      await tester.pumpWidget(SimH8App(
+        title: 'pair test',
+        config: config,
+        coupledName: 'embroidery module',
+        couple: (machine) {
+          pair = CpuPair.join(leader: machine, follower: module);
+          return pair;
+        },
+      ));
+      await tester.pumpAndSettle();
+      return pair!;
+    }
+
+    testWidgets('the button is there in a pair and nowhere else',
+        (tester) async {
+      await pumpPaired(tester);
+      final button = find.byKey(const Key('openCoupledProgramButton'));
+      expect(button, findsOneWidget);
+      expect(find.byKey(const Key('openProgramButton')), findsOneWidget,
+          reason: 'next to the window\'s own, not instead of it');
+
+      // And it says what it loads rather than where it sits in the pair.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Open embroidery module file…'), findsOneWidget);
+      await tester.tapAt(const Offset(350, 900)); // dismiss the menu
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a single-board window has no such button', (tester) async {
+      tester.view.physicalSize = const Size(700, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const SimH8App(title: 'plain', config: config));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('openCoupledProgramButton')), findsNothing,
+          reason: 'there is no second processor to load');
+      expect(find.byKey(const Key('openProgramButton')), findsOneWidget);
+    });
+
+    testWidgets('what it opens goes into the follower and not the leader',
+        (tester) async {
+      final dir = Directory.systemTemp.createTempSync('pairload');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/module.hex')..writeAsStringSync(hexFile);
+
+      final pair = await pumpPaired(tester);
+      final leaderWas = pair.leader.mem.peek(hexAt);
+
+      await tester.tap(find.byKey(const Key('openCoupledProgramButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open by path…'));
+      await tester.pumpAndSettle();
+
+      // The dialog names which processor it is about to load, because the
+      // window has two and only one of them is on screen.
+      expect(find.textContaining('embroidery module'), findsWidgets);
+      await tester.enterText(
+          find.descendant(
+              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+          file.path);
+      await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+      await tester.pumpAndSettle();
+
+      expect(pair.follower.mem.peek(hexAt), 0x01);
+      expect(pair.follower.mem.peek(hexAt + 1), 0x02);
+      expect(pair.leader.mem.peek(hexAt), leaderWas,
+          reason: 'the machine\'s memory is not where a module image goes');
+      // And the pair is still on one datum: loading bytes is not a reset,
+      // and resetting one side alone would put every timeout either
+      // firmware measures against the wrong zero.
+      expect(pair.skew, 0);
+      expect(find.textContaining('into the embroidery module'), findsOneWidget,
+          reason: 'the snack says whose memory changed');
     });
   });
 }

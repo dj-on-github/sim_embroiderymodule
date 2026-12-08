@@ -210,6 +210,9 @@ void main(List<String> args) {
       holder.pair = CpuPair.join(leader: machine, follower: module);
       return holder.pair;
     },
+    // What the window's own controls call the second processor. 'follower'
+    // is where it sits in the pair; this is what it is.
+    coupledName: 'embroidery module',
     extraPanes: [
       SimPane(
         title: 'Hoop',
